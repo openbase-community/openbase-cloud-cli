@@ -389,3 +389,52 @@ def test_no_verify_rollout_returns_at_release_success(logged_in):
     assert result.exit_code == 0, result.output
     assert "succeeded (deploy)." in result.output
     assert not status.called
+
+
+def _unavailable_status() -> httpx.Response:
+    # What the API returns when its live status reader is not configured.
+    return httpx.Response(
+        200,
+        json={
+            "status": "succeeded",
+            "expected_image_tag": "new-tag",
+            "last_status_payload": {"detail": "status reader not configured"},
+        },
+    )
+
+
+@respx.mock
+def test_default_wait_succeeds_when_live_status_is_unavailable(logged_in):
+    _mock_server_pool_dashboard()
+    respx.get(f"{API}/resources/res-1/runs/").mock(
+        return_value=httpx.Response(200, json=[_run("succeeded")])
+    )
+    respx.get(f"{API}/stacks/stack-1/status/").mock(return_value=_unavailable_status())
+
+    result = _invoke()
+
+    assert result.exit_code == 0, result.output
+    assert "ECS rollout not verified" in result.output
+
+
+@respx.mock
+def test_explicit_verify_rollout_keeps_waiting_when_status_is_unavailable(logged_in, monkeypatch):
+    _mock_server_pool_dashboard()
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        "openbase_cli.commands.releases_commands.time.sleep", lambda delay: sleeps.append(delay)
+    )
+    respx.get(f"{API}/resources/res-1/runs/").mock(
+        return_value=httpx.Response(200, json=[_run("succeeded")])
+    )
+    respx.get(f"{API}/stacks/stack-1/status/").mock(
+        side_effect=[_unavailable_status(), _stack_status("new-tag")]
+    )
+
+    result = _invoke("--verify-rollout", "--timeout", "120")
+
+    assert result.exit_code == 0, result.output
+    assert "ECS rollout is stable" in result.output
+    # Rollout checks refresh live AWS status server-side, so they are polled
+    # at no more than one per 30 seconds even with a 0.1 s --poll-interval.
+    assert sleeps == [30.0]

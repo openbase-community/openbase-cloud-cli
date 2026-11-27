@@ -22,6 +22,7 @@ from openbase_cli.context import (
 
 _TERMINAL_STATUSES = {"succeeded", "failed", "superseded"}
 _WAITABLE_OPERATIONS = ["deploy", "frontend_deploy"]
+_ROLLOUT_POLL_INTERVAL = 30.0
 _FULL_COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
@@ -167,8 +168,12 @@ def wait_for_release(
         raise click.UsageError("--verify-rollout is only valid with --operation deploy.")
     client = make_client()
     app = resolve_app(client, app_name or "")
+    # An explicit --verify-rollout waits for live ECS status however long it
+    # takes; the default for server pools skips verification when the API
+    # cannot report live status, so a successful deploy never times out.
+    strict_rollout = verify_rollout is True
     if verify_rollout is None:
-        verify_rollout = operation == "deploy" and (app.stack or {}).get("stack_type") == "server"
+        verify_rollout = operation == "deploy" and app.stack_type == "server"
     stack_id = require_stack_id(app) if verify_rollout else None
     deadline = time.monotonic() + timeout
     last_progress = ""
@@ -184,6 +189,7 @@ def wait_for_release(
             )
 
         progress = "waiting for the webhook-created run"
+        in_rollout_phase = False
         if run:
             status = str(run.get("status") or "unknown")
             progress = f"release {run.get('id') or label!s} is {status}"
@@ -197,8 +203,15 @@ def wait_for_release(
                 stack = client.stack_status(stack_id or "")
                 rollout_state, rollout_detail = _rollout_verification(stack)
                 progress = rollout_detail
+                in_rollout_phase = True
                 if rollout_state == "failed":
                     raise click.ClickException(rollout_detail)
+                if rollout_state == "unavailable" and not strict_rollout:
+                    out.print(
+                        f"Release {label} succeeded ({operation}); "
+                        f"ECS rollout not verified ({rollout_detail})."
+                    )
+                    return
                 if rollout_state == "succeeded":
                     # Re-read the run after the live AWS check. The rollout
                     # verifier may have changed a previously successful run to
@@ -244,7 +257,9 @@ def wait_for_release(
             raise click.ClickException(
                 f"Timed out after {timeout:g}s waiting for {operation} release {label}."
             )
-        time.sleep(min(poll_interval, remaining))
+        # Each rollout check refreshes live AWS status server-side, so poll it less often.
+        interval = max(poll_interval, _ROLLOUT_POLL_INTERVAL) if in_rollout_phase else poll_interval
+        time.sleep(min(interval, remaining))
 
 
 def _target_release(
@@ -290,13 +305,18 @@ def _target_release(
 
 
 def _rollout_verification(stack: dict[str, Any]) -> tuple[str, str]:
+    """Return ("succeeded" | "failed" | "waiting" | "unavailable", detail).
+
+    "unavailable" means the API reports no live ECS status for the stack (for
+    example its status reader is not configured), so waiting cannot help.
+    """
     expected_image_tag = str(stack.get("expected_image_tag") or "")
     if not expected_image_tag:
-        return "waiting", "waiting for the expected image tag"
+        return "unavailable", "the API reports no expected image tag"
     payload = stack.get("last_status_payload") or {}
     services = payload.get("services") if isinstance(payload, dict) else None
     if not isinstance(services, list) or not services:
-        return "waiting", "waiting for live ECS rollout status"
+        return "unavailable", "the API reports no live ECS status"
     if not any(service.get("component") == "web" for service in services):
         return "waiting", "waiting for the web service rollout"
 
@@ -304,7 +324,10 @@ def _rollout_verification(stack: dict[str, Any]) -> tuple[str, str]:
         component = str(service.get("component") or service.get("service") or "service")
         rollout_state = str(service.get("rollout_state") or "UNKNOWN")
         if rollout_state == "FAILED":
-            return "failed", f"ECS {component} rollout failed"
+            return "failed", (
+                f"ECS {component} rollout failed. The pool's latest rollout may belong to "
+                "another app on the same pool; its logs show which"
+            )
         if rollout_state != "COMPLETED":
             return "waiting", f"ECS {component} rollout is {rollout_state.lower()}"
         if service.get("running") != service.get("desired") or service.get("pending") != 0:

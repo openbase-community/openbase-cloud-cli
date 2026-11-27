@@ -37,6 +37,10 @@ class App:
         return (self.stack or {}).get("id")
 
     @property
+    def stack_type(self) -> str | None:
+        return (self.stack or {}).get("stack_type")
+
+    @property
     def primary_hostname(self) -> str | None:
         return self.hostnames[0] if self.hostnames else None
 
