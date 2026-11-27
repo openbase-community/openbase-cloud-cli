@@ -404,17 +404,45 @@ def _unavailable_status() -> httpx.Response:
 
 
 @respx.mock
-def test_default_wait_succeeds_when_live_status_is_unavailable(logged_in):
+def test_default_wait_gives_up_verifying_after_repeated_unavailable_status(logged_in, monkeypatch):
     _mock_server_pool_dashboard()
+    monkeypatch.setattr("openbase_cli.commands.releases_commands.time.sleep", lambda _delay: None)
     respx.get(f"{API}/resources/res-1/runs/").mock(
         return_value=httpx.Response(200, json=[_run("succeeded")])
     )
-    respx.get(f"{API}/stacks/stack-1/status/").mock(return_value=_unavailable_status())
+    status = respx.get(f"{API}/stacks/stack-1/status/").mock(return_value=_unavailable_status())
 
     result = _invoke()
 
     assert result.exit_code == 0, result.output
     assert "ECS rollout not verified" in result.output
+    assert status.call_count == 3
+
+
+@respx.mock
+def test_default_wait_survives_a_transient_status_failure(logged_in, monkeypatch):
+    # One status read without live ECS data (a throttled AWS call on the API
+    # side) must not end the wait while the old containers are still serving.
+    _mock_server_pool_dashboard()
+    monkeypatch.setattr("openbase_cli.commands.releases_commands.time.sleep", lambda _delay: None)
+    respx.get(f"{API}/resources/res-1/runs/").mock(
+        return_value=httpx.Response(200, json=[_run("succeeded")])
+    )
+    respx.get(f"{API}/stacks/stack-1/status/").mock(
+        side_effect=[
+            _unavailable_status(),
+            _stack_status("old-tag", rollout_state="IN_PROGRESS"),
+            _unavailable_status(),
+            _unavailable_status(),
+            _stack_status("new-tag"),
+        ]
+    )
+
+    result = _invoke()
+
+    assert result.exit_code == 0, result.output
+    assert "ECS rollout is stable" in result.output
+    assert "not verified" not in result.output
 
 
 @respx.mock

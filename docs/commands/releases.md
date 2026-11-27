@@ -20,7 +20,7 @@ openbase releases wait -a my-app --commit "$SHA_PUSHED_FIRST" --commit "$SHA_PUS
 
 Repeat `--commit` when one burst of pushes (for example a multi-repo promotion) triggers the same operation several times. The platform coalesces such a burst and may supersede some of the pushes; the wait follows the newest release among the given commits that was not superseded, and still fails if a push outside the set overtakes them.
 
-Server deploys start ECS asynchronously after CodeBuild, so the old containers keep serving for a few minutes after the release itself succeeds. For a deploy to a server pool, `releases wait` therefore also waits until every reported ECS service is running the expected image, has completed its rollout, has its desired task count, and has no pending tasks. Pass `--no-verify-rollout` to return as soon as the release succeeds.
+Server deploys start ECS asynchronously after CodeBuild, so the old containers keep serving for a few minutes after the release itself succeeds. For a deploy to a server pool, `releases wait` therefore also waits until every reported ECS service is running the expected image, has completed its rollout, has its desired task count, and has no pending tasks. Pass `--no-verify-rollout` to return as soon as the release succeeds. If the API repeatedly cannot report live ECS status for the pool, the default wait says the rollout was not verified and still exits successfully; an explicit `--verify-rollout` keeps waiting until the status is available or the timeout passes.
 
 ## Output
 

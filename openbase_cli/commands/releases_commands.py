@@ -23,6 +23,10 @@ from openbase_cli.context import (
 _TERMINAL_STATUSES = {"succeeded", "failed", "superseded"}
 _WAITABLE_OPERATIONS = ["deploy", "frontend_deploy"]
 _ROLLOUT_POLL_INTERVAL = 30.0
+# Consecutive status reads without live ECS data before a default (non-strict)
+# wait gives up on verifying. One such read can be a transient AWS error on
+# the API side, so a single one must not end the wait early.
+_ROLLOUT_UNAVAILABLE_CHECKS = 3
 _FULL_COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
@@ -169,9 +173,10 @@ def wait_for_release(
     client = make_client()
     app = resolve_app(client, app_name or "")
     # An explicit --verify-rollout waits for live ECS status however long it
-    # takes; the default for server pools skips verification when the API
-    # cannot report live status, so a successful deploy never times out.
+    # takes; the default for server pools gives up on verification when the
+    # API keeps reporting no live status, so a successful deploy never times out.
     strict_rollout = verify_rollout is True
+    unavailable_checks = 0
     if verify_rollout is None:
         verify_rollout = operation == "deploy" and app.stack_type == "server"
     stack_id = require_stack_id(app) if verify_rollout else None
@@ -206,7 +211,8 @@ def wait_for_release(
                 in_rollout_phase = True
                 if rollout_state == "failed":
                     raise click.ClickException(rollout_detail)
-                if rollout_state == "unavailable" and not strict_rollout:
+                unavailable_checks = unavailable_checks + 1 if rollout_state == "unavailable" else 0
+                if unavailable_checks >= _ROLLOUT_UNAVAILABLE_CHECKS and not strict_rollout:
                     out.print(
                         f"Release {label} succeeded ({operation}); "
                         f"ECS rollout not verified ({rollout_detail})."
