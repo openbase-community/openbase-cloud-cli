@@ -12,7 +12,7 @@ openbase releases -a my-app -n 30
 openbase releases -a my-app --json
 FULL_COMMIT_SHA="$(git rev-parse HEAD)"
 openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy
-openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy --verify-rollout
+openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy --no-verify-rollout
 openbase releases wait -a my-app --commit "$SHA_PUSHED_FIRST" --commit "$SHA_PUSHED_SECOND" --operation deploy
 ```
 
@@ -20,7 +20,7 @@ openbase releases wait -a my-app --commit "$SHA_PUSHED_FIRST" --commit "$SHA_PUS
 
 Repeat `--commit` when one burst of pushes (for example a multi-repo promotion) triggers the same operation several times. The platform coalesces such a burst and may supersede some of the pushes; the wait follows the newest release among the given commits that was not superseded, and still fails if a push outside the set overtakes them.
 
-Server deploys start ECS asynchronously after CodeBuild. Add `--verify-rollout` to wait until every reported ECS service is running the expected image, has completed its rollout, has its desired task count, and has no pending tasks.
+Server deploys start ECS asynchronously after CodeBuild, so the old containers keep serving for a few minutes after the release itself succeeds. For a deploy to a server pool, `releases wait` therefore also waits until every reported ECS service is running the expected image, has completed its rollout, has its desired task count, and has no pending tasks. Pass `--no-verify-rollout` to return as soon as the release succeeds.
 
 ## Output
 
@@ -52,7 +52,7 @@ Attribution comes from the caller's agent/thread ID. Codex is detected automatic
 | `-a`, `--app NAME` | Target app (or set `OPENBASE_APP`) | — |
 | `--commit SHA` | Full commit SHA to wait for; repeatable for a burst of pushes | required |
 | `--operation deploy\|frontend_deploy` | Release operation triggered by the commit | required |
-| `--verify-rollout` | Verify the expected image and live ECS rollout after release success | off |
+| `--verify-rollout/--no-verify-rollout` | Verify the expected image and live ECS rollout after release success | on for `deploy` to a server pool, otherwise off |
 | `--timeout SECONDS` | Maximum wait time | `1800` |
 | `--poll-interval SECONDS` | Delay between API checks | `10` |
 

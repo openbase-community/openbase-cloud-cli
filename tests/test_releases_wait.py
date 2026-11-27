@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import copy
+
 import httpx
 import respx
 from click.testing import CliRunner
 
 from openbase_cli.cli import main
 from openbase_cli.commands.releases_commands import _rollout_verification
-from tests.test_commands import API, _mock_dashboard
+from tests.test_commands import API, DASHBOARD, _mock_dashboard
 
 COMMIT_SHA = "a" * 40
 
@@ -320,3 +322,70 @@ def test_rollout_verification_rejects_frontend_operation():
 
     assert result.exit_code == 2
     assert "only valid with --operation deploy" in result.output
+
+
+def _mock_server_pool_dashboard():
+    dashboard = copy.deepcopy(DASHBOARD)
+    dashboard["projects"][0]["resources"][0]["stack"]["stack_type"] = "server"
+    respx.get(f"{API}/dashboard/").mock(return_value=httpx.Response(200, json=dashboard))
+
+
+def _stack_status(web_image_tag: str, rollout_state: str = "COMPLETED") -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "status": "succeeded",
+            "expected_image_tag": "new-tag",
+            "last_status_payload": {
+                "services": [
+                    {
+                        "component": "web",
+                        "rollout_state": rollout_state,
+                        "running": 1,
+                        "desired": 1,
+                        "pending": 0 if rollout_state == "COMPLETED" else 1,
+                        "image_tag": web_image_tag,
+                    }
+                ]
+            },
+        },
+    )
+
+
+@respx.mock
+def test_server_pool_deploy_waits_for_the_new_image_by_default(logged_in, monkeypatch):
+    # CodeBuild reports success while ECS is still starting the new web task:
+    # the old task keeps serving, so the wait must not return yet.
+    _mock_server_pool_dashboard()
+    monkeypatch.setattr("openbase_cli.commands.releases_commands.time.sleep", lambda _delay: None)
+    respx.get(f"{API}/resources/res-1/runs/").mock(
+        return_value=httpx.Response(200, json=[_run("succeeded")])
+    )
+    status = respx.get(f"{API}/stacks/stack-1/status/").mock(
+        side_effect=[
+            _stack_status("old-tag", rollout_state="IN_PROGRESS"),
+            _stack_status("new-tag"),
+        ]
+    )
+
+    result = _invoke()
+
+    assert result.exit_code == 0, result.output
+    assert "rollout is in_progress" in result.output
+    assert "ECS rollout is stable" in result.output
+    assert status.call_count == 2
+
+
+@respx.mock
+def test_no_verify_rollout_returns_at_release_success(logged_in):
+    _mock_server_pool_dashboard()
+    respx.get(f"{API}/resources/res-1/runs/").mock(
+        return_value=httpx.Response(200, json=[_run("succeeded")])
+    )
+    status = respx.get(f"{API}/stacks/stack-1/status/")
+
+    result = _invoke("--no-verify-rollout")
+
+    assert result.exit_code == 0, result.output
+    assert "succeeded (deploy)." in result.output
+    assert not status.called

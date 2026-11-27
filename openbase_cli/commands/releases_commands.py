@@ -117,9 +117,12 @@ def releases(ctx: click.Context, app_name: str | None, limit: int, as_json: bool
     help="Release operation triggered by the commit.",
 )
 @click.option(
-    "--verify-rollout",
-    is_flag=True,
-    help="After release success, wait for every live ECS service to finish rolling out.",
+    "--verify-rollout/--no-verify-rollout",
+    default=None,
+    help=(
+        "After release success, wait for every live ECS service to run the new image. "
+        "On by default for deploys to a server pool."
+    ),
 )
 @click.option(
     "--timeout",
@@ -142,16 +145,18 @@ def wait_for_release(
     app_name: str | None,
     commit_shas: tuple[str, ...],
     operation: str,
-    verify_rollout: bool,
+    verify_rollout: bool | None,
     timeout: float,
     poll_interval: float,
 ) -> None:
     """Wait until one commit's release succeeds or fails.
 
-    Rollout verification is for server deploys. It refreshes live stack status
-    after CodeBuild succeeds and waits until every reported ECS service is
-    stable, preventing an asynchronous circuit-breaker rollback from looking
-    like a successful release.
+    Server deploys start ECS asynchronously after CodeBuild, so for a deploy to
+    a server pool the wait also refreshes live stack status after CodeBuild
+    succeeds and waits until every reported ECS service runs the new image and
+    is stable. Without that, the old containers keep serving for minutes after
+    "succeeded", and an asynchronous circuit-breaker rollback would look like a
+    successful release. Pass --no-verify-rollout to skip it.
 
     Several --commit values describe one burst of pushes (a multi-repo
     promotion) that each trigger the same release. The platform coalesces
@@ -162,6 +167,8 @@ def wait_for_release(
         raise click.UsageError("--verify-rollout is only valid with --operation deploy.")
     client = make_client()
     app = resolve_app(client, app_name or "")
+    if verify_rollout is None:
+        verify_rollout = operation == "deploy" and (app.stack or {}).get("stack_type") == "server"
     stack_id = require_stack_id(app) if verify_rollout else None
     deadline = time.monotonic() + timeout
     last_progress = ""
