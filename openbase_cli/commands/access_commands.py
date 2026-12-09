@@ -1,4 +1,4 @@
-"""``openbase access`` — manage who can collaborate on an app's server pool."""
+"""``openbase access`` — manage who can collaborate on an app."""
 
 from __future__ import annotations
 
@@ -17,11 +17,14 @@ from openbase_cli.context import app_option, err, handle_errors, make_client, ou
 @click.pass_context
 @handle_errors
 def access(ctx: click.Context, app_name: str | None, as_json: bool) -> None:
-    """View or change who has access to the app's server pool.
+    """View or change who has access to the app.
 
-    Access is per server pool: collaborators can deploy, view logs, and manage
-    config vars and secrets for every app on the pool. Only the pool owner can
-    add or remove collaborators. With no subcommand, lists the owner, accepted
+    A Django app is shared with its server pool: collaborators can deploy, view
+    logs, and manage config vars and secrets for every app on the pool. A
+    Next.js or static site app is shared on its own: collaborators can deploy
+    it, view its logs, and manage its config vars, while its settings,
+    repository and domains stay with the owner. Only the owner can add or
+    remove collaborators. With no subcommand, lists the owner, accepted
     collaborators, and pending invitations.
     """
     if ctx.invoked_subcommand is not None:
@@ -62,7 +65,7 @@ def access(ctx: click.Context, app_name: str | None, as_json: bool) -> None:
 @click.argument("email")
 @handle_errors
 def access_add(app_name: str | None, email: str) -> None:
-    """Invite EMAIL to collaborate on the app's server pool.
+    """Invite EMAIL to collaborate on the app (a Django app's whole server pool).
 
     Sends an invitation email; the invitee signs in with that address and
     accepts. Re-running resends the invitation. Owner only.

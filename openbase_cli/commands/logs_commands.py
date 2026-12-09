@@ -31,23 +31,45 @@ _TAIL_INTERVAL_SECONDS = 3.0
 @click.option(
     "-t", "--tail", is_flag=True, help="Continuously stream new log lines (Ctrl-C to stop)."
 )
+@click.option(
+    "--build",
+    metavar="BUILD",
+    default="",
+    help="Next.js apps: show one build's log, by build number or 'latest'.",
+)
 @handle_errors
-def logs(app_name: str | None, since_minutes: int, lines: int, errors: bool, tail: bool) -> None:
+def logs(
+    app_name: str | None,
+    since_minutes: int,
+    lines: int,
+    errors: bool,
+    tail: bool,
+    build: str,
+) -> None:
     """Display recent logs for an app.
 
-    Without --tail this prints one snapshot and exits.
+    For a Next.js app this is the latest build's log, when that build ran in
+    the window, followed by runtime lines; --build shows one build's log
+    whatever its age. Without --tail this prints one snapshot and exits.
     """
+    build = build.strip()
+    if build and tail:
+        raise click.UsageError("--build shows one finished log and cannot be combined with --tail.")
     client = make_client()
     app = resolve_app(client, app_name or "")
     stack_id = require_stack_id(app)
 
-    log_lines = client.stack_logs(stack_id, since_minutes=since_minutes, lines=lines, errors=errors)
+    log_lines = client.stack_logs(
+        stack_id, since_minutes=since_minutes, lines=lines, errors=errors, build=build
+    )
     for line in log_lines:
         print_remote_line(line)
 
     if not tail:
         if not log_lines:
-            err.print(f"No log lines in the last {since_minutes} minute(s).")
+            err.print(
+                _no_lines_message(app.resource_type, since_minutes=since_minutes, build=build)
+            )
         return
 
     err.print("[dim]Tailing logs. Press Ctrl-C to stop.[/dim]")
@@ -71,6 +93,15 @@ def logs(app_name: str | None, since_minutes: int, lines: int, errors: bool, tai
                 seen = current[-500:]
     except KeyboardInterrupt:
         err.print("\n[dim]Stopped tailing.[/dim]")
+
+
+def _no_lines_message(resource_type: str, *, since_minutes: int, build: str) -> str:
+    if build:
+        return f"No log found for build {build}."
+    message = f"No log lines in the last {since_minutes} minute(s)."
+    if resource_type == "nextjs":
+        message += " For the last build's log, run `openbase logs --build latest`."
+    return message
 
 
 def _new_lines(previous: list[str], current: list[str]) -> list[str]:

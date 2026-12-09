@@ -22,6 +22,8 @@ Repeat `--commit` when one burst of pushes (for example a multi-repo promotion) 
 
 Server deploys start ECS asynchronously after CodeBuild, so the old containers keep serving for a few minutes after the release itself succeeds. For a deploy to a server pool, `releases wait` therefore also waits until every reported ECS service is running the expected image, has completed its rollout, has its desired task count, and has no pending tasks. Pass `--no-verify-rollout` to return as soon as the release succeeds. If the API repeatedly cannot report live ECS status for the pool, the default wait says the rollout was not verified and still exits successfully; an explicit `--verify-rollout` keeps waiting until the status is available or the timeout passes.
 
+A Next.js app's release is one build, and the release finishes when that build does: it succeeds only once the build has been built and deployed, and fails with it. A failed release names the build ("Build 48 failed"); read its log with [`openbase logs --build 48`](logs.md).
+
 ## Output
 
 A table, newest first:

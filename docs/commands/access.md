@@ -1,11 +1,18 @@
 # access
 
-View and manage who can collaborate on an app's server pool.
+View and manage who can collaborate on an app.
 
-Access is per **server pool**: a collaborator can deploy, view logs and status,
-run one-off commands, and manage config vars and secrets for every app on the
-pool. Adding and removing collaborators is owner-only; any member can view the
-access list. The same controls are in the
+For a Django app, access is per **server pool**: a collaborator can deploy,
+view logs and status, run one-off commands, and manage config vars and secrets
+for every app on the pool, and can add and change apps there.
+
+A Next.js or static site app is shared on its own. Its collaborators can
+deploy it, view its releases, logs and status, and manage its config vars.
+Changing the app's name, repository, domains or DNS mode, and removing it,
+stay with the owner.
+
+Adding and removing collaborators is always owner-only; any member can view
+the access list. The same controls are in the
 [dashboard](https://app.openbase.cloud) (pool page → Collaborators).
 
 ## Usage
@@ -26,8 +33,8 @@ collaborator, or revokes a still-pending invitation, matching by email.
 
 | Command | Description |
 |---|---|
-| `access` | List the pool owner, collaborators, and pending invitations |
-| `access add EMAIL` | Invite EMAIL to collaborate on the pool (owner only) |
+| `access` | List the owner, collaborators, and pending invitations |
+| `access add EMAIL` | Invite EMAIL to collaborate on the app (owner only) |
 | `access remove EMAIL` | Remove EMAIL's access or revoke their invitation (owner only) |
 
 ## Options

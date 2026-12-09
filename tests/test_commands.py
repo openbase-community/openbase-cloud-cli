@@ -64,6 +64,86 @@ def test_logs_snapshot(logged_in):
     assert "boom 2" in result.output
 
 
+NEXTJS_DASHBOARD = {
+    "projects": [
+        {
+            "title": "Acme",
+            "resources": [
+                {
+                    "id": "res-web",
+                    "display_name": "web",
+                    "resource_type": "nextjs",
+                    "deployment_status": "deployed",
+                    "stack": {"id": "stack-web", "stack_type": "amplify-nextjs"},
+                    "hostnames": [{"hostname": "acme.com"}],
+                },
+            ],
+        }
+    ],
+    "stacks": [],
+}
+
+
+def _mock_nextjs_logs(lines):
+    respx.get(f"{API}/dashboard/").mock(return_value=httpx.Response(200, json=NEXTJS_DASHBOARD))
+    return respx.get(f"{API}/stacks/stack-web/logs/").mock(
+        return_value=httpx.Response(200, json={"lines": lines})
+    )
+
+
+@respx.mock
+def test_logs_build_asks_for_one_builds_log(logged_in):
+    route = _mock_nextjs_logs(["build: Build 48 SUCCEED", "build: done"])
+
+    result = CliRunner().invoke(main, ["logs", "-a", "web", "--build", "48"])
+
+    assert result.exit_code == 0, result.output
+    assert route.calls.last.request.url.params["build"] == "48"
+    assert "build: done" in result.output
+
+
+@respx.mock
+def test_logs_without_build_sends_no_build_parameter(logged_in):
+    route = _mock_nextjs_logs(["web: ready"])
+
+    result = CliRunner().invoke(main, ["logs", "-a", "web"])
+
+    assert result.exit_code == 0, result.output
+    assert "build" not in route.calls.last.request.url.params
+
+
+@respx.mock
+def test_logs_points_a_quiet_nextjs_app_at_its_last_build(logged_in):
+    _mock_nextjs_logs([])
+
+    result = CliRunner().invoke(main, ["logs", "-a", "web"])
+
+    assert result.exit_code == 0, result.output
+    # The hint is printed through the console, which wraps long lines.
+    assert "openbase logs --build latest" in " ".join(result.output.split())
+
+
+@respx.mock
+def test_logs_reports_a_build_with_no_log(logged_in):
+    _mock_nextjs_logs([])
+
+    result = CliRunner().invoke(main, ["logs", "-a", "web", "--build", "999"])
+
+    assert result.exit_code == 0, result.output
+    assert "No log found for build 999" in result.output
+
+
+@respx.mock
+def test_logs_build_cannot_be_tailed(logged_in):
+    route = _mock_nextjs_logs([])
+
+    result = CliRunner().invoke(main, ["logs", "-a", "web", "--build", "latest", "--tail"])
+
+    assert result.exit_code != 0
+    assert "--tail" in result.output
+    assert not route.called
+
+
 @respx.mock
 def test_logs_uses_since_minutes(logged_in):
     _mock_dashboard()

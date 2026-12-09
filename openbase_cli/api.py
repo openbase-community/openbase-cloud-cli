@@ -78,12 +78,17 @@ class Client:
         since_minutes: int = 15,
         lines: int = 100,
         errors: bool = False,
+        build: str = "",
     ) -> list[str]:
-        data = self._request(
-            "GET",
-            f"{_BASE_PATH}/stacks/{stack_id}/logs/",
-            params={"since_minutes": since_minutes, "lines": lines, "errors": str(errors).lower()},
-        )
+        params: dict[str, Any] = {
+            "since_minutes": since_minutes,
+            "lines": lines,
+            "errors": str(errors).lower(),
+        }
+        if build:
+            # One build's log of a Next.js app: a build number, or "latest".
+            params["build"] = build
+        data = self._request("GET", f"{_BASE_PATH}/stacks/{stack_id}/logs/", params=params)
         return list(data.get("lines", [])) if isinstance(data, dict) else []
 
     def stack_run(
