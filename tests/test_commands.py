@@ -391,8 +391,9 @@ def test_config_get_json_outputs_requested_keys_with_null_secrets(logged_in):
 
 
 @respx.mock
-def test_config_set_creates_new_var(logged_in):
+def test_config_set_falls_back_to_per_key_calls_on_older_servers(logged_in):
     _mock_dashboard()
+    respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(return_value=httpx.Response(404))
     respx.get(f"{API}/resources/res-1/config-vars/").mock(return_value=httpx.Response(200, json=[]))
     route = respx.post(f"{API}/resources/res-1/config-vars/").mock(
         return_value=httpx.Response(200, json={"key": "FOO", "value": "bar"})
@@ -406,8 +407,9 @@ def test_config_set_creates_new_var(logged_in):
 
 
 @respx.mock
-def test_config_set_overwrites_existing_var(logged_in):
+def test_config_set_legacy_fallback_overwrites_existing_var(logged_in):
     _mock_dashboard()
+    respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(return_value=httpx.Response(404))
     respx.get(f"{API}/resources/res-1/config-vars/").mock(
         return_value=httpx.Response(
             200, json=[{"key": "FOO", "id": "cv-1", "is_secret": False, "value": "old"}]
@@ -425,6 +427,114 @@ def test_config_set_overwrites_existing_var(logged_in):
     assert json.loads(post.calls.last.request.content)["value"] == "new"
 
 
+_BATCH_NOTICE = {
+    "run_id": "run-1",
+    "run_status": "pending",
+    "coalesced": False,
+    "folded_changes": 0,
+    "starts_after": "2026-12-24T12:01:00+00:00",
+    "pool_runs_ahead": 0,
+    "restarts_pool": True,
+    "message": "Queued one config sync, which rebuilds and restarts every app on this server pool.",
+}
+
+
+@respx.mock
+def test_config_set_sends_every_pair_in_one_batch(logged_in):
+    _mock_dashboard()
+    route = respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(
+        return_value=httpx.Response(200, json={"message": "ok", "deployment": _BATCH_NOTICE})
+    )
+
+    result = CliRunner().invoke(main, ["config", "set", "-a", "api", "FOO=bar", "BAZ=qux"])
+
+    assert result.exit_code == 0, result.output
+    assert route.call_count == 1
+    assert json.loads(route.calls.last.request.content) == {
+        "set": [
+            {"key": "FOO", "value": "bar", "is_secret": False},
+            {"key": "BAZ", "value": "qux", "is_secret": False},
+        ],
+        "unset": [],
+        "start_now": False,
+    }
+    assert "restarts every app" in result.output
+    assert "openbase releases cancel run-1" in result.output
+
+
+@respx.mock
+def test_config_set_now_starts_the_run_at_once(logged_in):
+    _mock_dashboard()
+    route = respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(
+        return_value=httpx.Response(
+            200, json={"deployment": {**_BATCH_NOTICE, "starts_after": None}}
+        )
+    )
+
+    result = CliRunner().invoke(
+        main,
+        ["config", "set", "-a", "api", "--secret-stdin", "TOKEN", "--now"],
+        input="stdin-only-secret\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "stdin-only-secret" not in result.output
+    body = json.loads(route.calls.last.request.content)
+    assert body["start_now"] is True
+    assert body["set"] == [{"key": "TOKEN", "value": "stdin-only-secret", "is_secret": True}]
+
+
+@respx.mock
+def test_config_unset_sends_one_batch(logged_in):
+    _mock_dashboard()
+    respx.get(f"{API}/resources/res-1/config-vars/").mock(
+        return_value=httpx.Response(
+            200, json=[{"key": "FOO", "id": "cv-1"}, {"key": "BAR", "id": "cv-2"}]
+        )
+    )
+    route = respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(
+        return_value=httpx.Response(200, json={"deployment": _BATCH_NOTICE})
+    )
+
+    result = CliRunner().invoke(main, ["config", "unset", "-a", "api", "FOO", "BAR", "NOPE"])
+
+    assert result.exit_code == 0, result.output
+    assert route.call_count == 1
+    assert json.loads(route.calls.last.request.content)["unset"] == ["FOO", "BAR"]
+    assert "NOPE is not set" in result.output
+
+
+@respx.mock
+def test_releases_cancel_cancels_a_queued_run(logged_in):
+    route = respx.post(f"{API}/runs/run-1/cancel/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "message": "Run canceled.",
+                "run": {"id": "run-1", "operation": "config_sync", "status": "superseded"},
+            },
+        )
+    )
+
+    result = CliRunner().invoke(main, ["releases", "cancel", "run-1"])
+
+    assert result.exit_code == 0, result.output
+    assert route.called
+    assert "Canceled config_sync run-1" in result.output
+
+
+@respx.mock
+def test_releases_cancel_reports_a_run_that_already_started(logged_in):
+    respx.post(f"{API}/runs/run-1/cancel/").mock(
+        return_value=httpx.Response(400, json=["This run has already started or finished."])
+    )
+
+    result = CliRunner().invoke(main, ["releases", "cancel", "run-1"])
+
+    assert result.exit_code != 0
+    assert "already started" in result.output
+
+
 @respx.mock
 def test_config_set_rejects_bad_pair(logged_in):
     _mock_dashboard()
@@ -434,8 +544,9 @@ def test_config_set_rejects_bad_pair(logged_in):
 
 
 @respx.mock
-def test_config_set_reads_secret_from_stdin_without_echoing_it(logged_in):
+def test_config_set_legacy_fallback_reads_secret_from_stdin(logged_in):
     _mock_dashboard()
+    respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(return_value=httpx.Response(404))
     respx.get(f"{API}/resources/res-1/config-vars/").mock(return_value=httpx.Response(200, json=[]))
     route = respx.post(f"{API}/resources/res-1/config-vars/").mock(
         return_value=httpx.Response(200, json={"key": "TOKEN", "value": None})
@@ -521,8 +632,9 @@ def test_webhook_unset(logged_in):
 
 
 @respx.mock
-def test_config_unset_removes_var(logged_in):
+def test_config_unset_legacy_fallback_removes_var(logged_in):
     _mock_dashboard()
+    respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(return_value=httpx.Response(405))
     respx.get(f"{API}/resources/res-1/config-vars/").mock(
         return_value=httpx.Response(
             200, json=[{"key": "FOO", "id": "cv-1", "is_secret": False, "value": "bar"}]
@@ -608,3 +720,18 @@ def test_health_check_unset(logged_in):
     result = CliRunner().invoke(main, ["health-check", "--unset", "-a", "api"])
     assert result.exit_code == 0, result.output
     assert "platform" in result.output
+
+
+@respx.mock
+def test_validation_error_lists_reach_the_user(logged_in):
+    _mock_dashboard()
+    respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(
+        return_value=httpx.Response(
+            400, json={"non_field_errors": ["Each key may appear only once in a batch."]}
+        )
+    )
+
+    result = CliRunner().invoke(main, ["config", "set", "-a", "api", "A=1", "A=2"])
+
+    assert result.exit_code != 0
+    assert "only once" in result.output

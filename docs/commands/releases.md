@@ -10,6 +10,7 @@ Openbase Cloud deploys are push-to-deploy: pushing to an app's connected branch 
 openbase releases -a my-app
 openbase releases -a my-app -n 30
 openbase releases -a my-app --json
+openbase releases cancel RUN_ID      # cancel a queued run that has not started
 FULL_COMMIT_SHA="$(git rev-parse HEAD)"
 openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy
 openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy --no-verify-rollout
@@ -24,12 +25,23 @@ Server deploys start ECS asynchronously after CodeBuild, so the old containers k
 
 A Next.js app's release is one build, and the release finishes when that build does: it succeeds only once the build has been built and deployed, and fails with it. A failed release names the build ("Build 48 failed"); read its log with [`openbase logs --build 48`](logs.md).
 
+## Canceling a queued run
+
+`openbase releases cancel RUN_ID` cancels a run that is still queued (the `ID`
+column of `openbase releases`). The run ends as `superseded`, which is not a
+failure: no failure mail is sent and `releases wait` reports it as superseded.
+A run that has started can no longer be canceled, and runs that add or remove
+an app are never cancelable, since stopping one would leave the app
+half-changed. Canceling a config sync keeps the config changes saved; they go
+live with the pool's next run.
+
 ## Output
 
 A table, newest first:
 
 | Column | Description |
 |---|---|
+| ID | Run ID, for `releases cancel` |
 | WHEN | Run creation time |
 | OPERATION | Deploy, rollback, sync, teardown, etc. |
 | STATUS | Run status |

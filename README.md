@@ -43,9 +43,10 @@ openbase run -a my-app python manage.py migrate   # one-off command in the web c
 openbase ps -a my-app               # current status (alias: status)
 openbase config get -a my-app KEY   # one config var's value (preferred)
 openbase config -a my-app --confirm # ALL config vars (secret values hidden)
-openbase config set -a my-app K=V   # set a plaintext var (redeploys)
+openbase config set -a my-app K=V   # set plaintext vars (one pool run for all of them)
 openbase health-check -a my-app     # web health-check path (zero-downtime probes)
 openbase releases -a my-app         # recent deploys
+openbase releases cancel RUN_ID     # cancel a queued run before it starts
 openbase open -a my-app             # open the app in your browser
 ```
 

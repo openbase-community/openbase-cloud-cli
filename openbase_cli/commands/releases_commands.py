@@ -83,6 +83,7 @@ def releases(ctx: click.Context, app_name: str | None, limit: int, as_json: bool
         err.print(f"No deploy runs recorded for '{app.name}' yet.")
         return
     table = Table(box=None, pad_edge=False)
+    table.add_column("ID")
     table.add_column("WHEN")
     table.add_column("OPERATION", style="bold")
     table.add_column("STATUS")
@@ -91,6 +92,7 @@ def releases(ctx: click.Context, app_name: str | None, limit: int, as_json: bool
     table.add_column("SUMMARY")
     for run in runs:
         table.add_row(
+            str(run.get("id", "") or "—"),
             str(run.get("created_at", "") or "—"),
             str(run.get("operation", "") or "—"),
             str(run.get("status", "") or "—"),
@@ -99,6 +101,28 @@ def releases(ctx: click.Context, app_name: str | None, limit: int, as_json: bool
             str(run.get("summary", "") or ""),
         )
     out.print(table)
+
+
+@releases.command("cancel")
+@click.argument("run_id")
+@handle_errors
+def releases_cancel(run_id: str) -> None:
+    """Cancel a queued run (by the ID `openbase releases` shows) that has not
+    started yet.
+
+    The run ends as superseded, which is not a failure and sends no failure
+    mail. Runs that add or remove an app cannot be canceled. Canceling a
+    config sync leaves its config changes saved but not yet live: they go out
+    with the pool's next run.
+    """
+    client = make_client()
+    response = client.cancel_run(run_id)
+    run = (response or {}).get("run") or {}
+    err.print(
+        f"Canceled {sanitize_remote_text(str(run.get('operation') or 'run'))} "
+        f"{sanitize_remote_text(str(run.get('id') or run_id))}.",
+        markup=False,
+    )
 
 
 @releases.command("wait")

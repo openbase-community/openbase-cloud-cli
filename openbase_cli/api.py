@@ -154,6 +154,27 @@ class Client:
     def delete_config_var(self, config_var_id: str) -> None:
         self._request("DELETE", f"{_BASE_PATH}/config-vars/{config_var_id}/")
 
+    def batch_config_vars(
+        self,
+        resource_id: str,
+        *,
+        set_items: list[dict[str, Any]],
+        unset_keys: list[str],
+        start_now: bool = False,
+    ) -> dict[str, Any]:
+        """Set and unset several config vars in one call. The server queues at
+        most one config sync (one pool restart) for the whole batch, and a
+        change made while that run has not started joins it."""
+        return self._request(
+            "POST",
+            f"{_BASE_PATH}/resources/{resource_id}/config-vars/batch/",
+            json={"set": set_items, "unset": unset_keys, "start_now": start_now},
+        )
+
+    def cancel_run(self, run_id: str) -> dict[str, Any]:
+        """Cancel a queued run that has not started yet."""
+        return self._request("POST", f"{_BASE_PATH}/runs/{run_id}/cancel/")
+
     def stack_access(self, stack_id: str) -> dict[str, Any]:
         """The pool's access object: accepted collaborators + pending invitations."""
         return self._request("GET", f"{_BASE_PATH}/stacks/{stack_id}/collaborators/") or {}
@@ -197,4 +218,18 @@ def _error_detail(resp: httpx.Response) -> str:
         for key in ("detail", "error", "message"):
             if body.get(key):
                 return str(body[key])
+    # DRF validation errors arrive as a bare list or as {field: [errors]}.
+    messages = _flatten_error_messages(body)
+    if messages:
+        return " ".join(messages)
     return f"Openbase Cloud returned status {resp.status_code}."
+
+
+def _flatten_error_messages(body: Any) -> list[str]:
+    if isinstance(body, str):
+        return [body]
+    if isinstance(body, list):
+        return [message for item in body for message in _flatten_error_messages(item)]
+    if isinstance(body, dict):
+        return [message for value in body.values() for message in _flatten_error_messages(value)]
+    return []

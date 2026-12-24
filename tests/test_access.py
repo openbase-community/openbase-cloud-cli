@@ -137,14 +137,13 @@ def test_access_remove_unknown_email_fails(logged_in):
 @respx.mock
 def test_config_set_secret(logged_in):
     _mock_dashboard()
-    respx.get(f"{API}/resources/res-1/config-vars/").mock(return_value=httpx.Response(200, json=[]))
-    route = respx.post(f"{API}/resources/res-1/config-vars/").mock(
-        return_value=httpx.Response(200, json={"key": "API_KEY", "is_secret": True})
+    route = respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(
+        return_value=httpx.Response(200, json={"deployment": None})
     )
 
     result = CliRunner().invoke(main, ["config", "set", "--secret", "-a", "api", "API_KEY=shh"])
 
     assert result.exit_code == 0, result.output
     body = json.loads(route.calls.last.request.content)
-    assert body == {"key": "API_KEY", "value": "shh", "is_secret": True}
+    assert body["set"] == [{"key": "API_KEY", "value": "shh", "is_secret": True}]
     assert "secret" in result.output.lower()

@@ -23,9 +23,8 @@ _AGENT_UUID = "cac5ccd4-2499-4784-a2a6-05e3b2caa98b"
 
 
 def _mock_config_set():
-    respx.get(f"{API}/resources/res-1/config-vars/").mock(return_value=httpx.Response(200, json=[]))
-    return respx.post(f"{API}/resources/res-1/config-vars/").mock(
-        return_value=httpx.Response(200, json={"key": "FOO", "value": "bar"})
+    return respx.post(f"{API}/resources/res-1/config-vars/batch/").mock(
+        return_value=httpx.Response(200, json={"deployment": None})
     )
 
 

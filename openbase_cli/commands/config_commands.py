@@ -8,6 +8,7 @@ import sys
 import click
 from rich.table import Table
 
+from openbase_cli.api import ApiError
 from openbase_cli.apps import App, resolve_app
 from openbase_cli.context import (
     app_option,
@@ -153,6 +154,71 @@ def _config_var_index(client, app: App) -> dict[str, str]:
     }
 
 
+def _print_deployment_notice(app: App, response: dict | None) -> None:
+    """Say what the change queued on the app's server pool."""
+    notice = (response or {}).get("deployment")
+    if not notice:
+        err.print(f"No pool run was queued for {app.name}.")
+        return
+    err.print(sanitize_remote_text(str(notice.get("message") or "")), markup=False)
+    run_id = sanitize_remote_text(str(notice.get("run_id") or ""))
+    if notice.get("starts_after"):
+        err.print(
+            f"Run {run_id} starts after {sanitize_remote_text(str(notice['starts_after']))}. "
+            "Make any other config changes before then, or cancel it with "
+            f"`openbase releases cancel {run_id}`.",
+            markup=False,
+        )
+    elif run_id:
+        err.print(f"Run {run_id} is queued.", markup=False)
+
+
+def _apply_changes(
+    client,
+    app: App,
+    *,
+    set_items: list[dict[str, object]],
+    unset_keys: list[str],
+    start_now: bool,
+) -> dict | None:
+    """Apply every change in one batch call, which queues at most one pool
+    run. Returns None when the server predates the batch endpoint and the
+    changes were applied one call at a time instead."""
+    try:
+        return client.batch_config_vars(
+            app.resource_id,
+            set_items=set_items,
+            unset_keys=unset_keys,
+            start_now=start_now,
+        )
+    except ApiError as exc:
+        if exc.status_code not in (404, 405):
+            raise
+    existing = _config_var_index(client, app)
+    for key in unset_keys:
+        if key in existing:
+            client.delete_config_var(existing[key])
+    for item in set_items:
+        key = str(item["key"])
+        # No update endpoint on older servers: overwrite an existing key by
+        # removing the old var first, then creating the new one.
+        if key in existing:
+            client.delete_config_var(existing[key])
+        client.set_config_var(
+            app.resource_id,
+            key=key,
+            value=str(item["value"]),
+            is_secret=bool(item["is_secret"]),
+        )
+    return None
+
+
+_NOW_OPTION_HELP = (
+    "Start the pool run at once instead of waiting about a minute for more "
+    "changes to this app to join it."
+)
+
+
 @config.command("set")
 @app_option
 @click.option(
@@ -167,20 +233,27 @@ def _config_var_index(client, app: App) -> dict[str, str]:
     metavar="KEY",
     help="Read one write-only secret from standard input instead of process arguments.",
 )
+@click.option("--now", "start_now", is_flag=True, help=_NOW_OPTION_HELP)
 @click.argument("pairs", nargs=-1, metavar="KEY=VALUE...")
 @handle_errors
 def config_set(
     app_name: str | None,
     is_secret: bool,
     secret_stdin_key: str | None,
+    start_now: bool,
     pairs: tuple[str, ...],
 ) -> None:
-    """Set one or more config vars (KEY=VALUE), then redeploy.
+    """Set one or more config vars (KEY=VALUE), then redeploy the pool.
 
     Overwrites a key that already exists. Values are plaintext and readable
     back with ``openbase config`` unless ``--secret`` is passed, in which case
     they are stored write-only (shown only as a placeholder afterwards). Use
     ``--secret-stdin KEY`` to keep one secret value out of process arguments.
+
+    Every change restarts every app on the server pool, so pass all the vars
+    in one command. The run waits about a minute before it starts, and further
+    changes to this app in that time join the same run; ``--now`` skips the
+    wait.
     """
     if secret_stdin_key and (is_secret or pairs):
         raise click.UsageError("--secret-stdin cannot be combined with --secret or KEY=VALUE")
@@ -211,35 +284,40 @@ def config_set(
 
     client = make_client()
     app = resolve_app(client, app_name or "")
-    existing = _config_var_index(client, app)
-    for key, value in parsed:
-        # No update endpoint exists; overwrite an existing key by removing the
-        # old var first, then creating the new one.
-        if key in existing:
-            client.delete_config_var(existing[key])
-        client.set_config_var(app.resource_id, key=key, value=value, is_secret=is_secret)
-        kind = "secret" if is_secret else "config var"
-        err.print(f"[dim]Set {kind} {key} on {app.name}[/dim]")
+    response = _apply_changes(
+        client,
+        app,
+        set_items=[{"key": key, "value": value, "is_secret": is_secret} for key, value in parsed],
+        unset_keys=[],
+        start_now=start_now,
+    )
     noun = "secret(s)" if is_secret else "config var(s)"
-    err.print(f"Set {len(parsed)} {noun} on {app.name}. A new release is deploying.")
+    err.print(f"Set {len(parsed)} {noun} on {app.name}: {', '.join(k for k, _ in parsed)}.")
+    if response is None:
+        err.print("A new release is deploying.")
+    else:
+        _print_deployment_notice(app, response)
 
 
 @config.command("unset")
 @app_option
+@click.option("--now", "start_now", is_flag=True, help=_NOW_OPTION_HELP)
 @click.argument("keys", nargs=-1, required=True, metavar="KEY...")
 @handle_errors
-def config_unset(app_name: str | None, keys: tuple[str, ...]) -> None:
-    """Remove one or more config vars, then redeploy."""
+def config_unset(app_name: str | None, start_now: bool, keys: tuple[str, ...]) -> None:
+    """Remove one or more config vars, then redeploy the pool."""
     client = make_client()
     app = resolve_app(client, app_name or "")
     existing = _config_var_index(client, app)
-    removed = 0
+    present = [key for key in keys if key in existing]
     for key in keys:
         if key not in existing:
             err.print(f"[yellow]{key} is not set on {app.name}; skipping.[/yellow]")
-            continue
-        client.delete_config_var(existing[key])
-        err.print(f"[dim]Unset {key} on {app.name}[/dim]")
-        removed += 1
-    if removed:
-        err.print(f"Unset {removed} config var(s) on {app.name}. A new release is deploying.")
+    if not present:
+        return
+    response = _apply_changes(client, app, set_items=[], unset_keys=present, start_now=start_now)
+    err.print(f"Unset {len(present)} config var(s) on {app.name}: {', '.join(present)}.")
+    if response is None:
+        err.print("A new release is deploying.")
+    else:
+        _print_deployment_notice(app, response)
