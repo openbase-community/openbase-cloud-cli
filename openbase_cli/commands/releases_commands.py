@@ -125,6 +125,35 @@ def releases_cancel(run_id: str) -> None:
     )
 
 
+@releases.command("rollback")
+@app_option
+@click.option("-y", "--yes", is_flag=True, help="Answer yes to the question, for scripts.")
+@handle_errors
+def releases_rollback(app_name: str | None, yes: bool) -> None:
+    """Go back to the last release that ran different code.
+
+    Says first which release comes back, and starts only after a yes. Only
+    the code goes back: settings, secrets and the database stay as they are.
+    Releases that only changed settings are passed over.
+    """
+    client = make_client()
+    app = resolve_app(client, app_name or "")
+    stack_id = require_stack_id(app)
+    preview = client.rollback_preview(stack_id)
+    message = sanitize_remote_text(str(preview.get("message") or ""))
+    if not preview.get("available"):
+        raise click.ClickException(message or "There is no release to go back to.")
+    click.echo(message)
+    if not yes:
+        click.confirm("Roll back?", abort=True)
+    run = client.rollback(stack_id, image_tag=str(preview["image_tag"])) or {}
+    err.print(
+        f"Rollback {sanitize_remote_text(str(run.get('id') or ''))} is queued. "
+        f"See how it goes with: openbase releases -a {app.name}",
+        markup=False,
+    )
+
+
 @releases.command("wait")
 @app_option
 @click.option(

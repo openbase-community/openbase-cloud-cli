@@ -648,6 +648,69 @@ def test_config_unset_legacy_fallback_removes_var(logged_in):
     assert delete.called
 
 
+ROLLBACK_PREVIEW = {
+    "available": True,
+    "image_tag": "20261228105720",
+    "built_at": "2026-12-28T10:57:20Z",
+    "commits": [{"app": "api", "commit_sha": "b" * 40}],
+    "message": "This brings back the code of the release built on December 28, 2026.",
+}
+
+
+def _mock_rollback(preview: dict) -> respx.Route:
+    _mock_dashboard()
+    respx.get(f"{API}/stacks/stack-1/rollback/").mock(
+        return_value=httpx.Response(200, json=preview)
+    )
+    return respx.post(f"{API}/stacks/stack-1/rollback/").mock(
+        return_value=httpx.Response(200, json={"id": "run-9", "operation": "rollback"})
+    )
+
+
+@respx.mock
+def test_rollback_says_what_comes_back_and_starts_only_after_a_yes(logged_in):
+    route = _mock_rollback(ROLLBACK_PREVIEW)
+
+    refused = CliRunner().invoke(main, ["releases", "rollback", "-a", "api"], input="n\n")
+    unanswered = CliRunner().invoke(main, ["releases", "rollback", "-a", "api"], input="")
+
+    assert (refused.exit_code, unanswered.exit_code) == (1, 1)
+    assert "the release built on December 28, 2026" in refused.output
+    assert not route.called
+
+    agreed = CliRunner().invoke(main, ["releases", "rollback", "-a", "api"], input="y\n")
+
+    assert agreed.exit_code == 0, agreed.output
+    assert "run-9" in agreed.output
+    # Held to the release that was named.
+    assert json.loads(route.calls.last.request.content) == {"image_tag": "20261228105720"}
+
+
+@respx.mock
+def test_rollback_answers_yes_for_a_script_and_still_says_what_it_does(logged_in):
+    route = _mock_rollback(ROLLBACK_PREVIEW)
+
+    result = CliRunner().invoke(main, ["releases", "rollback", "-a", "api", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "the release built on December 28, 2026" in result.output
+    assert "Roll back?" not in result.output
+    assert route.called
+
+
+@respx.mock
+def test_rollback_with_nothing_to_go_back_to_starts_nothing(logged_in):
+    route = _mock_rollback(
+        {"available": False, "image_tag": "", "message": "Its image has been deleted."}
+    )
+
+    result = CliRunner().invoke(main, ["releases", "rollback", "-a", "api", "--yes"])
+
+    assert result.exit_code == 1
+    assert "Its image has been deleted." in result.output
+    assert not route.called
+
+
 @respx.mock
 def test_releases(logged_in):
     _mock_dashboard()
