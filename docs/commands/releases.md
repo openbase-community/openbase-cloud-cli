@@ -11,6 +11,7 @@ openbase releases -a my-app
 openbase releases -a my-app -n 30
 openbase releases -a my-app --json
 openbase releases cancel RUN_ID      # cancel a queued run that has not started
+openbase releases rollback -a my-app # go back to the last release that ran different code
 FULL_COMMIT_SHA="$(git rev-parse HEAD)"
 openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy
 openbase releases wait -a my-app --commit "$FULL_COMMIT_SHA" --operation deploy --no-verify-rollout
@@ -35,6 +36,17 @@ an app are never cancelable, since stopping one would leave the app
 half-changed. Canceling a config sync keeps the config changes saved; they go
 live with the pool's next run.
 
+## Rolling back
+
+`openbase releases rollback` puts a server app back on the last release that ran different code. It first says which release comes back, with the time it was built and its commit, and starts only after you answer yes. In a script, pass `--yes`.
+
+- **Only the code goes back.** Settings, secrets and the database stay as they are now. Releases that only changed settings are passed over; to undo a settings change, change the setting back.
+- **It covers the whole server pool:** apps that share a pool go back together.
+- **It lasts until the next release.** A push or a settings change puts your newest code live again.
+- **If the older code does not start,** the live release stays up and the run fails with the reason.
+- **If another release went live between the question and the start,** nothing is changed. Ask again.
+- **Older builds are deleted after a while.** If the build is gone, the command says so and changes nothing; release the earlier commit again instead.
+
 ## Output
 
 A table, newest first:
@@ -58,6 +70,13 @@ Attribution comes from the caller's agent/thread ID. Codex is detected automatic
 | `-a`, `--app NAME` | Target app (or set `OPENBASE_APP`) | — |
 | `-n`, `--num N` | Maximum number of runs to show | `15` |
 | `--json` | Output the raw runs JSON | — |
+
+### `rollback` options
+
+| Option | Description | Default |
+|---|---|---|
+| `-a`, `--app NAME` | Target app (or set `OPENBASE_APP`) | — |
+| `-y`, `--yes` | Answer yes to the question, for scripts | — |
 
 ### `wait` options
 

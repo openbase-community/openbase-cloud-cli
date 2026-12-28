@@ -175,6 +175,16 @@ class Client:
         """Cancel a queued run that has not started yet."""
         return self._request("POST", f"{_BASE_PATH}/runs/{run_id}/cancel/")
 
+    def rollback_preview(self, stack_id: str) -> dict[str, Any]:
+        """Which release a rollback would bring back. Changes nothing."""
+        return self._request("GET", f"{_BASE_PATH}/stacks/{stack_id}/rollback/", timeout=60) or {}
+
+    def rollback(self, stack_id: str, *, image_tag: str) -> dict[str, Any]:
+        """Queue a rollback to the release the preview named, and no other."""
+        return self._request(
+            "POST", f"{_BASE_PATH}/stacks/{stack_id}/rollback/", json={"image_tag": image_tag}
+        )
+
     def stack_access(self, stack_id: str) -> dict[str, Any]:
         """The pool's access object: accepted collaborators + pending invitations."""
         return self._request("GET", f"{_BASE_PATH}/stacks/{stack_id}/collaborators/") or {}
