@@ -98,6 +98,7 @@ class Client:
         command: list[str],
         shell_bin: str = "/bin/sh",
         memory: int = 256,
+        resource_id: str = "",
     ) -> dict[str, Any]:
         # The backend holds this request open while the one-off ECS task runs
         # to completion, which routinely takes minutes (migrations, imports).
@@ -108,7 +109,13 @@ class Client:
         return self._request(
             "POST",
             f"{_BASE_PATH}/stacks/{stack_id}/run/",
-            json={"command": command, "shell_bin": shell_bin, "memory": memory},
+            json={
+                "command": command,
+                "shell_bin": shell_bin,
+                "memory": memory,
+                # Which app it is for, for the pool's record of who ran what.
+                "resource_id": resource_id,
+            },
             timeout=httpx.Timeout(30, read=1860),
         )
 
