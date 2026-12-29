@@ -177,9 +177,13 @@ def test_run_command_posts_oneoff_command(logged_in):
 
     assert result.exit_code == 0, result.output
     assert "System check identified no issues." in result.output
-    assert route.calls.last.request.content == (
-        b'{"command":["python","manage.py","check"],"shell_bin":"/bin/sh","memory":256}'
-    )
+    assert json.loads(route.calls.last.request.content) == {
+        "command": ["python", "manage.py", "check"],
+        "shell_bin": "/bin/sh",
+        "memory": 256,
+        # The app it was asked for, for the pool's record.
+        "resource_id": "res-1",
+    }
 
 
 @respx.mock

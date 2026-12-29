@@ -45,6 +45,7 @@ def run_command(
         command=list(command),
         shell_bin=shell_bin,
         memory=memory,
+        resource_id=app.resource_id,
     )
     for line in result.get("lines", []) or []:
         print_remote_line(line)
